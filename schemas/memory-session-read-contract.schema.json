@@ -1,0 +1,271 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/workspace-governance/schemas/memory-session-read-contract.schema.json",
+  "title": "Memory Layering and session_read Graded Access Contract (v1)",
+  "description": "Abstract cross-project contract for memory tier separation and graded session_read access. Memory is separated into global, domain, personal, and session tiers. Redacted is the default read level: a request that omits read_level normalizes to redacted. Any non-redacted level (summary or full) must explicitly carry authorization_ref, purpose_code, approved_by_ref, and a future expires_at_utc. Responses return only tier/source/redaction metadata plus projected content; raw credentials and high-sensitivity PII are forbidden by contract and must be filtered before returning. The contract is format-only and never reads or writes a real memory store.",
+  "$defs": {
+    "opaqueRef": {
+      "type": "string",
+      "minLength": 4,
+      "maxLength": 256,
+      "pattern": "^[a-z][a-z0-9-]*:[A-Za-z0-9][A-Za-z0-9._:-]{2,254}$",
+      "description": "Typed opaque reference, never a secret value, raw memory body, or real storage path."
+    },
+    "requestId": {
+      "allOf": [
+        { "$ref": "#/$defs/opaqueRef" },
+        { "type": "string", "pattern": "^mreq:" }
+      ]
+    },
+    "auditRef": {
+      "allOf": [
+        { "$ref": "#/$defs/opaqueRef" },
+        { "type": "string", "pattern": "^audit:" }
+      ]
+    },
+    "entryRef": {
+      "allOf": [
+        { "$ref": "#/$defs/opaqueRef" },
+        { "type": "string", "pattern": "^mem:" }
+      ]
+    },
+    "tier": {
+      "enum": ["global", "domain", "personal", "session"],
+      "description": "Memory layering by scope, ordered from cross-project shared facts to per-session records."
+    },
+    "readLevel": {
+      "enum": ["redacted", "summary", "full"]
+    },
+    "readLevelOrDefault": {
+      "enum": ["redacted", "summary", "full"]
+    },
+    "redactionStatus": {
+      "enum": ["redacted", "authorized_projection"]
+    },
+    "contentKind": {
+      "enum": ["redacted", "authorized_summary", "authorized_full"]
+    },
+    "sourceKind": {
+      "enum": ["memory_store", "session_index", "work_record", "unknown"]
+    },
+    "purposeCode": {
+      "enum": ["owner_review", "task_repair", "user_requested_read"]
+    },
+    "authorization": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["authorization_ref", "purpose_code", "approved_by_ref", "expires_at_utc"],
+      "properties": {
+        "authorization_ref": {
+          "allOf": [
+            { "$ref": "#/$defs/opaqueRef" },
+            { "type": "string", "pattern": "^authorization:" }
+          ]
+        },
+        "purpose_code": { "$ref": "#/$defs/purposeCode" },
+        "approved_by_ref": {
+          "allOf": [
+            { "$ref": "#/$defs/opaqueRef" },
+            { "type": "string", "pattern": "^actor:" }
+          ]
+        },
+        "expires_at_utc": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "scope_ref": { "$ref": "#/$defs/opaqueRef" }
+      }
+    },
+    "query": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": {
+          "enum": ["recent", "search", "by_ref"]
+        },
+        "query_ref": { "$ref": "#/$defs/opaqueRef" },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      }
+    },
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "contract_type",
+        "contract_version",
+        "schema_version",
+        "request_id",
+        "tier",
+        "query",
+        "requested_at_utc"
+      ],
+      "properties": {
+        "contract_type": { "const": "session_read_request" },
+        "contract_version": { "const": "memory-session-read-v1" },
+        "schema_version": { "const": "1.0.0" },
+        "request_id": { "$ref": "#/$defs/requestId" },
+        "tier": { "$ref": "#/$defs/tier" },
+        "domain_ref": { "$ref": "#/$defs/opaqueRef" },
+        "bot_ref": { "$ref": "#/$defs/opaqueRef" },
+        "query": { "$ref": "#/$defs/query" },
+        "read_level": { "$ref": "#/$defs/readLevel" },
+        "authorization": { "$ref": "#/$defs/authorization" },
+        "requested_at_utc": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": ["read_level"],
+            "properties": {
+              "read_level": { "enum": ["summary", "full"] }
+            }
+          },
+          "then": {
+            "required": ["authorization"],
+            "properties": {
+              "authorization": { "$ref": "#/$defs/authorization" }
+            }
+          }
+        }
+      ]
+    },
+    "responseItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "entry_ref",
+        "tier",
+        "source_kind",
+        "content_kind",
+        "redaction_status",
+        "content",
+        "truncated"
+      ],
+      "properties": {
+        "entry_ref": { "$ref": "#/$defs/entryRef" },
+        "tier": { "$ref": "#/$defs/tier" },
+        "source_kind": { "$ref": "#/$defs/sourceKind" },
+        "source_ref": { "$ref": "#/$defs/opaqueRef" },
+        "content_kind": { "$ref": "#/$defs/contentKind" },
+        "redaction_status": { "$ref": "#/$defs/redactionStatus" },
+        "content": {
+          "type": "string",
+          "maxLength": 8000,
+          "description": "Projected content only. Must never contain raw credentials or high-sensitivity PII; the host must filter before building this field."
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      }
+    },
+    "response": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "contract_type",
+        "contract_version",
+        "schema_version",
+        "request_id",
+        "tier",
+        "applied_read_level",
+        "default_applied",
+        "redaction_status",
+        "items",
+        "total_count",
+        "returned_count",
+        "generated_at_utc"
+      ],
+      "properties": {
+        "contract_type": { "const": "session_read_response" },
+        "contract_version": { "const": "memory-session-read-v1" },
+        "schema_version": { "const": "1.0.0" },
+        "request_id": { "$ref": "#/$defs/requestId" },
+        "tier": { "$ref": "#/$defs/tier" },
+        "domain_ref": { "$ref": "#/$defs/opaqueRef" },
+        "applied_read_level": { "$ref": "#/$defs/readLevel" },
+        "default_applied": {
+          "type": "boolean",
+          "description": "True only when the request omitted read_level and the host applied the default redacted level."
+        },
+        "redaction_status": { "$ref": "#/$defs/redactionStatus" },
+        "items": {
+          "type": "array",
+          "maxItems": 100,
+          "items": { "$ref": "#/$defs/responseItem" }
+        },
+        "total_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "returned_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "generated_at_utc": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "audit_ref": { "$ref": "#/$defs/auditRef" }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "applied_read_level": { "const": "redacted" }
+            }
+          },
+          "then": {
+            "properties": {
+              "redaction_status": { "const": "redacted" },
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "content_kind": { "const": "redacted" },
+                    "redaction_status": { "const": "redacted" }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "applied_read_level": { "enum": ["summary", "full"] }
+            }
+          },
+          "then": {
+            "properties": {
+              "default_applied": { "const": false },
+              "redaction_status": { "const": "authorized_projection" },
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "content_kind": { "enum": ["authorized_summary", "authorized_full"] },
+                    "redaction_status": { "const": "authorized_projection" }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "oneOf": [
+    { "$ref": "#/$defs/request" },
+    { "$ref": "#/$defs/response" }
+  ]
+}

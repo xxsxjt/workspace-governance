@@ -1,0 +1,340 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/workspace-governance/schemas/fingerprint-query-contract.schema.json",
+  "title": "Local Fingerprint Query Contract (zero-plaintext, v1)",
+  "description": "Abstract, network-free contract for local fingerprint hit queries between non-PII tooling and the privacy/vault project. A request carries only an opaque local reference or a keyed HMAC fingerprint (never raw secret material, plaintext, or real key bytes). A response returns only minimum hit metadata: boolean hit, category, location reference/line/column, and counts. Plaintext, matched snippets, raw hashes, digest values, or a bare fingerprint database are forbidden in responses by closed-object shape. Error records fail closed and carry only stable codes. This repository defines only the abstract format contract and does not implement or connect to any vault, account store, or key store.",
+  "$defs": {
+    "opaqueRef": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 256,
+      "pattern": "^[a-z][a-z0-9-]*:[A-Za-z0-9][A-Za-z0-9._:-]{1,254}$",
+      "description": "Typed opaque reference. Never a URL, filesystem path, plaintext secret, or raw fingerprint database entry."
+    },
+    "requestId": {
+      "allOf": [
+        { "$ref": "#/$defs/opaqueRef" },
+        { "type": "string", "pattern": "^fpreq:" }
+      ]
+    },
+    "auditRef": {
+      "allOf": [
+        { "$ref": "#/$defs/opaqueRef" },
+        { "type": "string", "pattern": "^audit:" }
+      ]
+    },
+    "category": {
+      "enum": ["credential", "pii", "private_domain", "internal_ip", "local_path", "codename"]
+    },
+    "schemaVersion": {
+      "const": "1.0.0"
+    },
+    "contractVersion": {
+      "const": "fingerprint-query-v1"
+    },
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "contract_type",
+        "contract_version",
+        "schema_version",
+        "request_id",
+        "category",
+        "subject",
+        "requested_at_utc",
+        "authorization_ref"
+      ],
+      "properties": {
+        "contract_type": { "const": "fingerprint_query_request" },
+        "contract_version": { "$ref": "#/$defs/contractVersion" },
+        "schema_version": { "$ref": "#/$defs/schemaVersion" },
+        "request_id": { "$ref": "#/$defs/requestId" },
+        "category": { "$ref": "#/$defs/category" },
+        "subject": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kind", "opaque_ref"],
+              "properties": {
+                "kind": { "const": "opaque_ref" },
+                "opaque_ref": {
+                  "allOf": [
+                    { "$ref": "#/$defs/opaqueRef" },
+                    { "type": "string", "pattern": "^fp:" }
+                  ]
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kind", "algorithm", "key_handle_ref", "hmac_digest"],
+              "properties": {
+                "kind": { "const": "local_hmac" },
+                "algorithm": { "const": "HMAC-SHA-256" },
+                "key_handle_ref": {
+                  "allOf": [
+                    { "$ref": "#/$defs/opaqueRef" },
+                    { "type": "string", "pattern": "^localkey:" }
+                  ]
+                },
+                "hmac_digest": {
+                  "type": "string",
+                  "minLength": 32,
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z0-9_-]+$",
+                  "description": "Keyed HMAC fingerprint computed locally. Never a raw unkeyed hash or plaintext value."
+                }
+              }
+            }
+          ]
+        },
+        "requested_at_utc": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "authorization_ref": {
+          "allOf": [
+            { "$ref": "#/$defs/opaqueRef" },
+            { "type": "string", "pattern": "^authorization:" }
+          ]
+        },
+        "max_results": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      }
+    },
+    "response": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "contract_type",
+        "contract_version",
+        "schema_version",
+        "request_id",
+        "responded_at_utc",
+        "status",
+        "hit",
+        "category",
+        "match_count",
+        "result_privacy",
+        "audit_ref"
+      ],
+      "properties": {
+        "contract_type": { "const": "fingerprint_query_response" },
+        "contract_version": { "$ref": "#/$defs/contractVersion" },
+        "schema_version": { "$ref": "#/$defs/schemaVersion" },
+        "request_id": { "$ref": "#/$defs/requestId" },
+        "responded_at_utc": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "status": {
+          "enum": ["completed", "rejected", "error"]
+        },
+        "hit": {
+          "type": "boolean"
+        },
+        "category": { "$ref": "#/$defs/category" },
+        "matches": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["hit", "category", "location"],
+            "properties": {
+              "hit": { "const": true },
+              "category": { "$ref": "#/$defs/category" },
+              "location": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["location_ref"],
+                "properties": {
+                  "location_ref": {
+                    "allOf": [
+                      { "$ref": "#/$defs/opaqueRef" },
+                      { "type": "string", "pattern": "^loc:" }
+                    ]
+                  },
+                  "line": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "column": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                }
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        },
+        "match_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "result_privacy": {
+          "const": "minimal_no_plaintext"
+        },
+        "audit_ref": { "$ref": "#/$defs/auditRef" },
+        "error_class": { "$ref": "#/$defs/errorClass" }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "status": { "enum": ["rejected", "error"] } }
+          },
+          "then": {
+            "required": ["error_class"],
+            "properties": {
+              "error_class": { "$ref": "#/$defs/errorClass" },
+              "hit": { "const": false },
+              "match_count": { "const": 0 }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "status": { "const": "completed" } }
+          },
+          "then": {
+            "not": {
+              "required": ["error_class"],
+              "properties": { "error_class": { "$ref": "#/$defs/errorClass" } }
+            }
+          }
+        }
+      ]
+    },
+    "errorClass": {
+      "enum": [
+        "invalid_request",
+        "unsupported_version",
+        "fingerprint_unavailable",
+        "query_denied",
+        "authorization_required",
+        "hmac_key_unavailable",
+        "host_identity_failed",
+        "unsafe_response",
+        "audit_unavailable",
+        "timeout",
+        "internal_error"
+      ]
+    },
+    "error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "contract_type",
+        "contract_version",
+        "schema_version",
+        "request_id",
+        "error_class",
+        "error_code",
+        "message_code",
+        "fail_closed",
+        "occurred_at_utc"
+      ],
+      "properties": {
+        "contract_type": { "const": "fingerprint_query_error" },
+        "contract_version": { "$ref": "#/$defs/contractVersion" },
+        "schema_version": { "$ref": "#/$defs/schemaVersion" },
+        "request_id": { "$ref": "#/$defs/requestId" },
+        "error_class": { "$ref": "#/$defs/errorClass" },
+        "error_code": {
+          "type": "string",
+          "pattern": "^WSG_E_FP_[A-Z0-9_]{3,64}$"
+        },
+        "message_code": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{2,63}$"
+        },
+        "fail_closed": {
+          "const": true
+        },
+        "occurred_at_utc": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "audit_ref": { "$ref": "#/$defs/auditRef" }
+      }
+    },
+    "audit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "contract_type",
+        "contract_version",
+        "schema_version",
+        "audit_id",
+        "request_id",
+        "category",
+        "decision",
+        "hit",
+        "match_count",
+        "actor_ref",
+        "timestamp_utc"
+      ],
+      "properties": {
+        "contract_type": { "const": "fingerprint_query_audit" },
+        "contract_version": { "$ref": "#/$defs/contractVersion" },
+        "schema_version": { "$ref": "#/$defs/schemaVersion" },
+        "audit_id": {
+          "allOf": [
+            { "$ref": "#/$defs/opaqueRef" },
+            { "type": "string", "pattern": "^audit:" }
+          ]
+        },
+        "request_id": { "$ref": "#/$defs/requestId" },
+        "category": { "$ref": "#/$defs/category" },
+        "decision": {
+          "enum": ["completed", "rejected", "failed"]
+        },
+        "hit": {
+          "type": "boolean"
+        },
+        "match_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "actor_ref": {
+          "allOf": [
+            { "$ref": "#/$defs/opaqueRef" },
+            { "type": "string", "pattern": "^actor:" }
+          ]
+        },
+        "timestamp_utc": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "error_class": { "$ref": "#/$defs/errorClass" }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "decision": { "enum": ["rejected", "failed"] } }
+          },
+          "then": {
+            "required": ["error_class"],
+            "properties": { "error_class": { "$ref": "#/$defs/errorClass" } }
+          }
+        }
+      ]
+    }
+  },
+  "oneOf": [
+    { "$ref": "#/$defs/request" },
+    { "$ref": "#/$defs/response" },
+    { "$ref": "#/$defs/error" },
+    { "$ref": "#/$defs/audit" }
+  ]
+}

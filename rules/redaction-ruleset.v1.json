@@ -1,0 +1,232 @@
+{
+  "schema_version": "1.0.0",
+  "ruleset_version": "1.0.0",
+  "description": "Single authoritative cross-project redaction ruleset owned by project 2 (file management governance). Reject rules fail closed for credentials and high-sensitivity PII and are never replaced or restored. Placeholder rules only describe reversible syntax-safe tokens for non-credential private configuration values. Tools must load this file directly instead of copying rule definitions.",
+  "placeholder_syntax": {
+    "template": "[[WSG:{category}:{token}]]",
+    "token_pattern": "\\[\\[WSG:(?:private_domain|internal_ip|local_path|codename):[A-Za-z0-9_-]{8,64}\\]\\]",
+    "mapping_table_policy": {
+      "storage_scope": "local_temporary_only",
+      "committed": false,
+      "fields": ["placeholder", "category", "original", "created_at_utc", "ruleset_version", "session_ref"]
+    }
+  },
+  "rules": [
+    {
+      "id": "cred.aws_access_key",
+      "category": "credential",
+      "action": "reject",
+      "severity": "critical",
+      "matcher": {
+        "type": "regex",
+        "pattern": "\\b(?:AKIA|ASIA)[0-9A-Z]{16}\\b"
+      },
+      "message": "检测到疑似云厂商访问密钥，按高敏凭据拒写"
+    },
+    {
+      "id": "cred.jwt",
+      "category": "credential",
+      "action": "reject",
+      "severity": "critical",
+      "matcher": {
+        "type": "regex",
+        "pattern": "\\beyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\b"
+      },
+      "message": "检测到疑似 JWT 令牌，按高敏凭据拒写"
+    },
+    {
+      "id": "cred.openai_key",
+      "category": "credential",
+      "action": "reject",
+      "severity": "critical",
+      "matcher": {
+        "type": "regex",
+        "pattern": "\\bsk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{16,}\\b"
+      },
+      "message": "检测到疑似模型服务 API 密钥，按高敏凭据拒写"
+    },
+    {
+      "id": "cred.github_token",
+      "category": "credential",
+      "action": "reject",
+      "severity": "critical",
+      "matcher": {
+        "type": "regex",
+        "pattern": "\\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\\b"
+      },
+      "message": "检测到疑似 GitHub 访问令牌，按高敏凭据拒写"
+    },
+    {
+      "id": "cred.private_key_pem",
+      "category": "credential",
+      "action": "reject",
+      "severity": "critical",
+      "matcher": {
+        "type": "regex",
+        "pattern": "-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----"
+      },
+      "message": "检测到疑似私钥材料块，按高敏凭据拒写"
+    },
+    {
+      "id": "cred.authorization_header",
+      "category": "credential",
+      "action": "reject",
+      "severity": "critical",
+      "matcher": {
+        "type": "regex",
+        "pattern": "\\bAuthorization\\s*:\\s*(?:Bearer|Basic|Token)\\s+[A-Za-z0-9._~+/=-]{8,}",
+        "flags": "i"
+      },
+      "message": "检测到疑似认证请求头明文值，按高敏凭据拒写"
+    },
+    {
+      "id": "cred.bearer_token",
+      "category": "credential",
+      "action": "reject",
+      "severity": "high",
+      "matcher": {
+        "type": "regex",
+        "pattern": "\\bBearer\\s+[A-Za-z0-9._~+/=-]{16,}\\b",
+        "flags": "i"
+      },
+      "message": "检测到疑似 Bearer 令牌明文，按高敏凭据拒写"
+    },
+    {
+      "id": "cred.cookie_header",
+      "category": "credential",
+      "action": "reject",
+      "severity": "high",
+      "matcher": {
+        "type": "regex",
+        "pattern": "\\b(?:Set-)?Cookie\\s*:\\s*[^\\r\\n]{8,}",
+        "flags": "i"
+      },
+      "message": "检测到疑似 Cookie 请求头明文值，按高敏凭据拒写"
+    },
+    {
+      "id": "cred.password_assignment",
+      "category": "credential",
+      "action": "reject",
+      "severity": "critical",
+      "matcher": {
+        "type": "regex",
+        "pattern": "\\b(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|auth[_-]?token|token)\\b\\s*[:=]\\s*[\\\"']?[^\\s\\\"'`]{8,}",
+        "flags": "i"
+      },
+      "message": "检测到疑似口令或令牌赋值明文，按高敏凭据拒写"
+    },
+    {
+      "id": "cred.high_entropy_freeform",
+      "category": "credential",
+      "action": "reject",
+      "severity": "high",
+      "matcher": {
+        "type": "high_entropy_token",
+        "params": {
+          "token_pattern": "[A-Za-z0-9+/=_-]{32,512}",
+          "min_length": 32,
+          "max_length": 512,
+          "min_entropy_bits": 4.2,
+          "min_distinct_chars": 12,
+          "required_classes": ["lower", "upper", "digit"],
+          "exclude_pure_hex": true,
+          "exclude_uuid": true
+        }
+      },
+      "message": "检测到疑似自由格式高熵密钥，按高敏凭据拒写"
+    },
+    {
+      "id": "pii.cn_id_card",
+      "category": "pii",
+      "action": "reject",
+      "severity": "critical",
+      "matcher": {
+        "type": "regex",
+        "pattern": "(?<![0-9A-Za-z])[1-9][0-9]{5}(?:19|20)[0-9]{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12][0-9]|3[01])[0-9]{3}[0-9Xx](?![0-9A-Za-z])"
+      },
+      "message": "检测到疑似居民身份证件号码，按高敏 PII 拒写"
+    },
+    {
+      "id": "pii.student_id_labeled",
+      "category": "pii",
+      "action": "reject",
+      "severity": "high",
+      "matcher": {
+        "type": "regex",
+        "pattern": "(?:学号|student[\\s_-]?id|student[\\s_-]?no)\\s*[:：=]\\s*[A-Za-z0-9-]{4,24}",
+        "flags": "i"
+      },
+      "message": "检测到带标签的疑似学号，按高敏 PII 拒写"
+    },
+    {
+      "id": "pii.student_card_labeled",
+      "category": "pii",
+      "action": "reject",
+      "severity": "high",
+      "matcher": {
+        "type": "regex",
+        "pattern": "(?:学生证号|学生证|student[\\s_-]?card(?:[\\s_-]?no)?)\\s*[:：=]\\s*[A-Za-z0-9-]{4,24}",
+        "flags": "i"
+      },
+      "message": "检测到带标签的疑似学生证号，按高敏 PII 拒写"
+    },
+    {
+      "id": "pii.student_id_bare",
+      "category": "pii",
+      "action": "reject",
+      "severity": "high",
+      "matcher": {
+        "type": "regex",
+        "pattern": "(?<![0-9A-Za-z])(?:19|20)[0-9]{2}[0-9]{6,8}(?![0-9A-Za-z])"
+      },
+      "message": "检测到疑似无标签学号数字串，按高敏 PII 拒写"
+    },
+    {
+      "id": "placeholder.private_domain",
+      "category": "private_domain",
+      "action": "placeholder",
+      "severity": "medium",
+      "matcher": {
+        "type": "regex",
+        "pattern": "\\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+(?:internal|intranet|corp|lan|local|home\\.arpa)\\b",
+        "flags": "i"
+      },
+      "message": "检测到私域或内部域名，可走占位符替换与本地映射"
+    },
+    {
+      "id": "placeholder.internal_ip",
+      "category": "internal_ip",
+      "action": "placeholder",
+      "severity": "medium",
+      "matcher": {
+        "type": "regex",
+        "pattern": "\\b(?:10(?:\\.[0-9]{1,3}){3}|172\\.(?:1[6-9]|2[0-9]|3[01])(?:\\.[0-9]{1,3}){2}|192\\.168(?:\\.[0-9]{1,3}){2}|100\\.(?:6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])(?:\\.[0-9]{1,3}){2})\\b"
+      },
+      "message": "检测到内网地址，可走占位符替换与本地映射"
+    },
+    {
+      "id": "placeholder.local_path",
+      "category": "local_path",
+      "action": "placeholder",
+      "severity": "medium",
+      "matcher": {
+        "type": "regex",
+        "pattern": "(?:\\b[A-Za-z]:[\\\\/][^\\s\\\"'<>|,;]+|(?<![A-Za-z0-9_])/(?:home|Users)/[^/\\s\\\"'<>|,;]+(?:/[^\\s\\\"'<>|,;]*)?)",
+        "flags": "i"
+      },
+      "message": "检测到本机或项目绝对路径，可走占位符替换与本地映射"
+    },
+    {
+      "id": "placeholder.internal_codename",
+      "category": "codename",
+      "action": "placeholder",
+      "severity": "low",
+      "matcher": {
+        "type": "regex",
+        "pattern": "(?:内部代号|项目代号|internal[\\s_-]?codename|project[\\s_-]?codename)\\s*[:：=]\\s*[A-Za-z0-9][A-Za-z0-9_-]{2,31}",
+        "flags": "i"
+      },
+      "message": "检测到带标签的内部代号，可走占位符替换与本地映射"
+    }
+  ]
+}
