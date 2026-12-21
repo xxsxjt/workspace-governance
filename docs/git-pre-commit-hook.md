@@ -140,10 +140,10 @@ git -C "$TMP_REPO" -c core.hooksPath="$WSG_HOOKS_PATH" commit -q -m "safe fixtur
 # 该命令应成功；随后在临时仓库中用运行时拼接的合成样本暂存并尝试提交，应被拦截（见 tests/pre-commit-hook.test.mjs，文档不写完整示例秘密）
 ```
 
-验证规则缺失/白名单非法/二进制等场景可直接运行仓库测试套件：
+验证规则缺失/白名单非法/二进制等场景可直接运行仓库测试套件（完整套件为 `npm test`）：
 
 ```bash
-npm test -- tests/pre-commit-hook.test.mjs
+node --test tests/pre-commit-hook.test.mjs
 ```
 
 验证结束后清理临时仓库（若未自动清理）：
