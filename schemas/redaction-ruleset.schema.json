@@ -1,0 +1,218 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/workspace-governance/schemas/redaction-ruleset.schema.json",
+  "title": "Unified Redaction Ruleset Contract",
+  "description": "Cross-project data-driven redaction ruleset. Reject rules fail closed for credentials and high-sensitivity PII; placeholder rules describe reversible, syntax-safe substitutions for non-credential private configuration values. This schema is the single rule contract owned by the file-governance project; consuming tools may read the rules file but must not fork or redefine the rules.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "ruleset_version", "description", "placeholder_syntax", "rules"],
+  "properties": {
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "ruleset_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000
+    },
+    "placeholder_syntax": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["template", "token_pattern", "mapping_table_policy"],
+      "properties": {
+        "template": {
+          "const": "[[WSG:{category}:{token}]]"
+        },
+        "token_pattern": {
+          "const": "\\[\\[WSG:(?:private_domain|internal_ip|local_path|codename):[A-Za-z0-9_-]{8,64}\\]\\]"
+        },
+        "mapping_table_policy": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["storage_scope", "committed", "fields"],
+          "properties": {
+            "storage_scope": {
+              "const": "local_temporary_only"
+            },
+            "committed": {
+              "const": false
+            },
+            "fields": {
+              "type": "array",
+              "minItems": 4,
+              "uniqueItems": true,
+              "items": {
+                "enum": ["placeholder", "category", "original", "created_at_utc", "ruleset_version", "session_ref"]
+              }
+            }
+          }
+        }
+      }
+    },
+    "rules": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/rule"
+      }
+    }
+  },
+  "$defs": {
+    "ruleId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*(?:\\.[a-z][a-z0-9_]*)+$"
+    },
+    "category": {
+      "enum": ["credential", "pii", "private_domain", "internal_ip", "local_path", "codename"]
+    },
+    "action": {
+      "enum": ["reject", "placeholder"]
+    },
+    "severity": {
+      "enum": ["low", "medium", "high", "critical"]
+    },
+    "message": {
+      "type": "string",
+      "minLength": 4,
+      "maxLength": 240,
+      "pattern": "^[^{}$]+$"
+    },
+    "regexMatcher": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "pattern"],
+      "properties": {
+        "type": {
+          "const": "regex"
+        },
+        "pattern": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "flags": {
+          "type": "string",
+          "pattern": "^[ims]*$"
+        }
+      }
+    },
+    "highEntropyTokenMatcher": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "params"],
+      "properties": {
+        "type": {
+          "const": "high_entropy_token"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "token_pattern",
+            "min_length",
+            "max_length",
+            "min_entropy_bits",
+            "min_distinct_chars",
+            "required_classes",
+            "exclude_pure_hex",
+            "exclude_uuid"
+          ],
+          "properties": {
+            "token_pattern": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "min_length": {
+              "type": "integer",
+              "minimum": 16,
+              "maximum": 1024
+            },
+            "max_length": {
+              "type": "integer",
+              "minimum": 16,
+              "maximum": 4096
+            },
+            "min_entropy_bits": {
+              "type": "number",
+              "minimum": 3,
+              "maximum": 8
+            },
+            "min_distinct_chars": {
+              "type": "integer",
+              "minimum": 4,
+              "maximum": 256
+            },
+            "required_classes": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "enum": ["lower", "upper", "digit", "symbol"]
+              }
+            },
+            "exclude_pure_hex": {
+              "type": "boolean"
+            },
+            "exclude_uuid": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    },
+    "matcher": {
+      "oneOf": [
+        { "$ref": "#/$defs/regexMatcher" },
+        { "$ref": "#/$defs/highEntropyTokenMatcher" }
+      ]
+    },
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "category", "action", "severity", "matcher", "message"],
+      "properties": {
+        "id": { "$ref": "#/$defs/ruleId" },
+        "category": { "$ref": "#/$defs/category" },
+        "action": { "$ref": "#/$defs/action" },
+        "severity": { "$ref": "#/$defs/severity" },
+        "matcher": { "$ref": "#/$defs/matcher" },
+        "message": { "$ref": "#/$defs/message" }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "action": { "const": "reject" }
+            }
+          },
+          "then": {
+            "properties": {
+              "category": {
+                "enum": ["credential", "pii"]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "action": { "const": "placeholder" }
+            }
+          },
+          "then": {
+            "properties": {
+              "category": {
+                "enum": ["private_domain", "internal_ip", "local_path", "codename"]
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

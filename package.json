@@ -47,8 +47,10 @@
     "adapters/",
     "bin/",
     "docs/",
+    "hooks/",
     "lib/",
     "profiles/",
+    "rules/",
     "scenarios/",
     "schemas/"
   ],

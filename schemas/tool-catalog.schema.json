@@ -1,0 +1,245 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/workspace-governance/schemas/tool-catalog.schema.json",
+  "title": "Cross-project tool catalog contract (v1, compatible with xxsx-cluster-kit schemaVersion 1)",
+  "description": "Cross-project contract for declarative stdio MCP tool catalogs. This schema preserves the complete semantics of the xxsx-cluster-kit tool-catalog.schema.json contract: schemaVersion is fixed at 1, placement keeps discoverableByDefault=true and permissionLocked=false, all four placement tags are required, delegateInstaller entries require CONFIG_OVERRIDE_FORBIDDEN with disabled/null/empty launch fields, and writeSwitch.defaultEnabled stays false with defaultState readonly. Host-specific paths are injected through runtime variables by sync tooling; credentials are forbidden everywhere in the catalog. The version field remains the legacy schemaVersion=1 so existing consumers keep working; the contract revision is carried by this schema $id and the project 2 contract document.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "description", "placement", "tools"],
+  "$defs": {
+    "tag": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["description", "residentByDefault"],
+      "properties": {
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "residentByDefault": {
+          "type": "boolean"
+        },
+        "mountOnDemand": {
+          "type": "boolean"
+        },
+        "defaultBots": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        }
+      }
+    }
+  },
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1
+    },
+    "placement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["description", "discoverableByDefault", "permissionLocked", "tags"],
+      "properties": {
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "discoverableByDefault": {
+          "const": true
+        },
+        "permissionLocked": {
+          "const": false
+        },
+        "tags": {
+          "type": "object",
+          "required": ["core", "shared", "domain", "opt-in"],
+          "properties": {
+            "core": { "$ref": "#/$defs/tag" },
+            "shared": { "$ref": "#/$defs/tag" },
+            "domain": { "$ref": "#/$defs/tag" },
+            "opt-in": { "$ref": "#/$defs/tag" }
+          },
+          "additionalProperties": { "$ref": "#/$defs/tag" }
+        }
+      }
+    },
+    "tools": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "description", "enabled", "transport", "mode", "tags", "discoverable", "residency"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]*$"
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "transport": {
+            "const": "stdio"
+          },
+          "mode": {
+            "enum": ["ro", "rw"]
+          },
+          "sideEffects": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true
+          },
+          "entry": {
+            "type": ["string", "null"]
+          },
+          "delegateInstaller": {
+            "type": "string",
+            "minLength": 1
+          },
+          "constraint": {
+            "enum": ["CONFIG_OVERRIDE_FORBIDDEN"]
+          },
+          "deprecatedPaths": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true
+          },
+          "requiresExternal": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^--[a-z0-9][a-z0-9-]*$"
+            },
+            "uniqueItems": true
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["flag", "value"],
+              "properties": {
+                "flag": {
+                  "type": "string",
+                  "pattern": "^--[a-z0-9][a-z0-9-]*$"
+                },
+                "value": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "required": {
+                  "type": "boolean"
+                },
+                "description": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "writeSwitch": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["flag", "defaultEnabled", "defaultState", "tool", "description"],
+            "properties": {
+              "flag": {
+                "type": "string",
+                "pattern": "^--[a-z0-9][a-z0-9-]*$"
+              },
+              "defaultEnabled": {
+                "const": false
+              },
+              "defaultState": {
+                "const": "readonly"
+              },
+              "tool": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "tags": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true
+          },
+          "discoverable": {
+            "type": "boolean"
+          },
+          "residency": {
+            "enum": ["tagged", "on-demand", "disabled"]
+          },
+          "notes": {
+            "type": "string"
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "delegateInstaller": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": ["delegateInstaller"]
+            },
+            "then": {
+              "required": ["constraint"],
+              "properties": {
+                "constraint": {
+                  "enum": ["CONFIG_OVERRIDE_FORBIDDEN"]
+                },
+                "enabled": {
+                  "type": "boolean",
+                  "const": false
+                },
+                "entry": {
+                  "type": "null"
+                },
+                "args": {
+                  "type": "array",
+                  "maxItems": 0
+                },
+                "requiresExternal": {
+                  "type": "array",
+                  "maxItems": 0
+                },
+                "deprecatedPaths": {
+                  "type": "array",
+                  "maxItems": 0
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,236 @@
+#!/usr/bin/env node
+import { execFileSync } from "node:child_process";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  ALLOWLIST_FILENAME,
+  RedactionContractError,
+  isAllowlisted,
+  loadAllowlist,
+  loadRuleset,
+  scanText,
+} from "../lib/redaction-ruleset.mjs";
+
+const HOOK_DIR = path.dirname(fileURLToPath(import.meta.url));
+const TOOL_ROOT = path.resolve(HOOK_DIR, "..");
+const RULES_PATH = path.join(TOOL_ROOT, "rules", "redaction-ruleset.v1.json");
+const BINARY_PROBE_BYTES = 8192;
+
+class HookSafeError extends Error {
+  constructor(code) {
+    super(code);
+    this.name = "HookSafeError";
+    this.code = code;
+  }
+}
+
+function runGit(args, { cwd, buffer = false } = {}) {
+  return execFileSync("git", args, {
+    cwd,
+    encoding: buffer ? "buffer" : "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    windowsHide: true,
+    maxBuffer: 64 * 1024 * 1024,
+  });
+}
+
+function tryRunGit(args, options) {
+  try {
+    return { ok: true, value: runGit(args, options) };
+  } catch {
+    return { ok: false, value: null };
+  }
+}
+
+function safeErrorCode(error) {
+  if (error instanceof RedactionContractError || error instanceof HookSafeError) {
+    if (
+      typeof error.firstErrorCode === "string" &&
+      /^[a-z][a-z0-9_]*$/.test(error.firstErrorCode)
+    ) {
+      return error.code + ":" + error.firstErrorCode;
+    }
+    return error.code;
+  }
+  return "hook_internal_error";
+}
+
+function isBinaryBuffer(buffer) {
+  const probe = buffer.subarray(0, Math.min(buffer.length, BINARY_PROBE_BYTES));
+  return probe.includes(0);
+}
+
+function collectStagedEntries(cwd) {
+  const head = tryRunGit(["rev-parse", "--verify", "--quiet", "HEAD"], { cwd });
+  const stageRaw = runGit(["ls-files", "--stage", "-z"], { cwd });
+  const indexEntries = new Map();
+  for (const record of stageRaw.split("\u0000")) {
+    if (!record) continue;
+    const tabIndex = record.indexOf("\t");
+    if (tabIndex < 0) throw new HookSafeError("invalid_index_entry");
+    const metadata = record.slice(0, tabIndex).split(" ");
+    const [mode, sha, stage] = metadata;
+    if (!mode || !sha || stage === undefined) throw new HookSafeError("invalid_index_entry");
+    if (stage !== "0") throw new HookSafeError("unmerged_index_entry");
+    const filePath = record.slice(tabIndex + 1);
+    indexEntries.set(filePath, { mode, sha });
+  }
+
+  let stagedPaths;
+  if (head.ok) {
+    const diffRaw = runGit(
+      ["diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR", "--no-renames"],
+      { cwd },
+    );
+    stagedPaths = diffRaw.split("\u0000").filter((item) => item.length > 0);
+  } else {
+    stagedPaths = [...indexEntries.keys()];
+  }
+
+  return stagedPaths.map((filePath) => {
+    const entry = indexEntries.get(filePath);
+    if (!entry) throw new HookSafeError("staged_entry_missing");
+    return { filePath, entry };
+  });
+}
+
+function main() {
+  const cwd = process.cwd();
+  let targetRoot;
+  try {
+    targetRoot = runGit(["rev-parse", "--show-toplevel"], { cwd }).trim();
+    if (!targetRoot) throw new HookSafeError("repository_root_unavailable");
+  } catch (error) {
+    process.stderr.write("pre-commit: blocked (fail-closed): " + safeErrorCode(error) + "\n");
+    return 1;
+  }
+
+  let compiled;
+  try {
+    compiled = loadRuleset(RULES_PATH);
+  } catch (error) {
+    process.stderr.write("pre-commit: blocked (fail-closed): " + safeErrorCode(error) + "\n");
+    return 1;
+  }
+
+  let allowlist = null;
+  try {
+    const loaded = loadAllowlist(path.join(targetRoot, ALLOWLIST_FILENAME), compiled);
+    if (loaded.present) allowlist = loaded.allowlist;
+  } catch (error) {
+    process.stderr.write("pre-commit: blocked (fail-closed): " + safeErrorCode(error) + "\n");
+    return 1;
+  }
+
+  let stagedEntries;
+  try {
+    stagedEntries = collectStagedEntries(targetRoot);
+  } catch (error) {
+    process.stderr.write("pre-commit: blocked (fail-closed): " + safeErrorCode(error) + "\n");
+    return 1;
+  }
+
+  if (stagedEntries.length === 0) return 0;
+
+  const rejectFindings = [];
+  const placeholderFindings = [];
+  const binaryFiles = [];
+  let allowlistedCount = 0;
+
+  for (const { filePath, entry } of stagedEntries) {
+    if (entry.mode === "160000") continue;
+    let buffer;
+    try {
+      buffer = runGit(["cat-file", "blob", entry.sha], { cwd: targetRoot, buffer: true });
+    } catch (error) {
+      process.stderr.write("pre-commit: blocked (fail-closed): " + safeErrorCode(error) + "\n");
+      return 1;
+    }
+    if (isBinaryBuffer(buffer)) {
+      binaryFiles.push(filePath);
+      continue;
+    }
+    let findings;
+    try {
+      findings = scanText(buffer.toString("utf8"), compiled);
+    } catch (error) {
+      process.stderr.write("pre-commit: blocked (fail-closed): " + safeErrorCode(error) + "\n");
+      return 1;
+    }
+    for (const finding of findings) {
+      if (isAllowlisted(allowlist, filePath, finding.rule_id)) {
+        allowlistedCount += 1;
+        continue;
+      }
+      const record = { filePath, finding };
+      if (finding.action === "reject") rejectFindings.push(record);
+      else placeholderFindings.push(record);
+    }
+  }
+
+  for (const { filePath, finding } of rejectFindings) {
+    process.stderr.write(
+      "pre-commit: BLOCKED rule=" +
+        finding.rule_id +
+        " category=" +
+        finding.category +
+        " severity=" +
+        finding.severity +
+        " file=" +
+        JSON.stringify(filePath) +
+        " line=" +
+        finding.line +
+        " column=" +
+        finding.column +
+        " :: " +
+        finding.message +
+        "\n",
+    );
+  }
+  for (const { filePath, finding } of placeholderFindings) {
+    process.stderr.write(
+      "pre-commit: WARN rule=" +
+        finding.rule_id +
+        " category=" +
+        finding.category +
+        " file=" +
+        JSON.stringify(filePath) +
+        " line=" +
+        finding.line +
+        " column=" +
+        finding.column +
+        " :: " +
+        finding.message +
+        "\n",
+    );
+  }
+  for (const filePath of binaryFiles) {
+    process.stderr.write("pre-commit: INFO skipped binary file=" + JSON.stringify(filePath) + "\n");
+  }
+
+  if (rejectFindings.length > 0) {
+    process.stderr.write(
+      "pre-commit: blocked: " +
+        rejectFindings.length +
+        " sensitive finding(s); placeholder warnings: " +
+        placeholderFindings.length +
+        ".\n",
+    );
+    return 1;
+  }
+  if (placeholderFindings.length > 0) {
+    process.stderr.write(
+      "pre-commit: passed with " +
+        placeholderFindings.length +
+        " placeholder warning(s); commit allowed.\n",
+    );
+  }
+  if (allowlistedCount > 0) {
+    process.stderr.write(
+      "pre-commit: " + allowlistedCount + " allowlisted finding(s) skipped by exact path and rule id.\n",
+    );
+  }
+  return 0;
+}
+
+process.exitCode = main();
