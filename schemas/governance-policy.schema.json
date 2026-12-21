@@ -1,0 +1,134 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/workspace-governance/governance-policy-v1.json",
+  "title": "Workspace Governance Policy & External Preferences",
+  "description": "Schema for built-in workspace governance policy and host-side soft-override preferences JSON (wsg-preferences.json), including Core + Optional module selection toggles.",
+  "type": "object",
+  "additionalProperties": false,
+  "$defs": {
+    "optionalModuleConfig": {
+      "oneOf": [
+        { "type": "boolean" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "load_mode": {
+              "type": "string",
+              "enum": ["on_demand", "always", "disabled"]
+            },
+            "doc": { "type": "string", "minLength": 1 }
+          }
+        }
+      ]
+    }
+  },
+  "properties": {
+    "workspace_topology": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "prefer_umbrella_layout": { "type": "boolean" },
+        "umbrella_pattern": { "type": "string" },
+        "require_related_paths_when_split": { "type": "boolean" },
+        "project_groups": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": true,
+            "properties": {
+              "mode": { "type": "string" },
+              "role": { "type": "string" },
+              "related_paths": {
+                "type": "array",
+                "items": { "type": "string", "minLength": 1 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "proactive_hygiene": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "mode": { "type": "string", "enum": ["propose_only", "off"] },
+        "never_auto_move": { "type": "boolean" },
+        "smells": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "path_delivery": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "require_full_paths": { "type": "boolean" },
+        "include_before_after_map_on_relocation": { "type": "boolean" },
+        "include_rollback_handle": { "type": "boolean" }
+      }
+    },
+    "temp_scripts": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "isolate_on_creation": { "type": "boolean" },
+        "forbidden_dirs": { "type": "array", "items": { "type": "string" } },
+        "converge_on_closeout": { "type": "boolean" },
+        "require_three_line_header": { "type": "boolean" },
+        "header_fields": { "type": "array", "items": { "type": "string" } },
+        "triage_tiers": { "type": "array", "items": { "type": "string" } },
+        "default_action": { "type": "string" },
+        "cooldown_days": { "type": "number", "minimum": 0 }
+      }
+    },
+    "correction_reflection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "fix_before_proposing": { "type": "boolean" },
+        "max_proposal_lines": { "type": "integer", "minimum": 1 },
+        "routes": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        }
+      }
+    },
+    "upstream_customization": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "order": { "type": "array", "items": { "type": "string" } },
+        "forbid_unnecessary_fork": { "type": "boolean" }
+      }
+    },
+    "scanner": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "exclude_dirs": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "modules": {
+      "type": "object",
+      "properties": {
+        "core": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "optional": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/optionalModuleConfig" }
+        }
+      },
+      "additionalProperties": { "$ref": "#/$defs/optionalModuleConfig" }
+    }
+  }
+}

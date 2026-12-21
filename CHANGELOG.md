@@ -2,6 +2,14 @@
 
 All notable changes to the public framework are recorded here. Local inventories, session content, transaction evidence, credentials, and machine paths are never recorded here.
 
+## Unreleased
+
+- **Modular Framework Architecture (`Core` + `Optional`) & Thin Skill Router**:
+  - Refactored [`SKILL.md`](SKILL.md) and [`SKILL.zh-CN.md`](SKILL.zh-CN.md) into thin modular routers with an explicit **Core** (mandatory baseline: `workspace-topology`, `artifact-isolation`, `repo-preflight`, `managed-write-and-tidy`, `bounded-scanner`) + **Optional** (on-demand modules: `milestone-waterline`, `human-gui`, `vault-credential-contract`, `enterprise-controls`, `platform-profiles`) index table to keep untriggered modules out of resident context.
+  - Added the first Optional engineering delivery module **`milestone-waterline`** in bilingual neutral documentation: [`docs/modules/milestone-waterline.md`](docs/modules/milestone-waterline.md) and [`docs/modules/milestone-waterline.en.md`](docs/modules/milestone-waterline.en.md) (L0–L4 maturity scale, Waterline Cap rule, category shell checklists, anti-placeholder execution rules, and Gate 1 / Gate 2 workflow).
+- **Policy Module Selection (`lib/policy.mjs`, `schemas/governance-policy.schema.json`, `wsg_get_policy`)**:
+  - Added backward-compatible `modules` section to `DEFAULT_GOVERNANCE_POLICY`, `isModuleEnabled()`, shorthand and object `preferences_file` overrides (`modules.<name>` and `modules.optional.<name>`), immutable `modules.core` enforcement, Draft 2020-12 [`schemas/governance-policy.schema.json`](schemas/governance-policy.schema.json), and `section: "modules"` / `moduleName` support on `wsg_get_policy`.
+
 ## 0.8.2
 
 - **Scanner precision (`lib/scanner.mjs`)**:

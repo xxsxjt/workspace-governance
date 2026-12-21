@@ -36,6 +36,7 @@ test("schemas publish stable and distinct contract ids", async () => {
   const handoff = await readJson("schemas/task-handoff.schema.json");
   const inventory = await readJson("schemas/inventory-summary.schema.json");
   const vault = await readJson("schemas/vault-adapter-contract.schema.json");
+  const policy = await readJson("schemas/governance-policy.schema.json");
   assert.match(index.$id, /^https:\/\//);
   assert.match(transaction.$id, /^https:\/\//);
   assert.match(handoff.$id, /^https:\/\//);
@@ -44,6 +45,7 @@ test("schemas publish stable and distinct contract ids", async () => {
   assert.notEqual(transaction.$id, handoff.$id);
   assert.match(inventory.$id, /^https:\/\//);
   assert.match(vault.$id, /^https:\/\//);
+  assert.match(policy.$id, /^https:\/\//);
   assert.notEqual(inventory.$id, index.$id);
   assert.notEqual(inventory.$id, transaction.$id);
   assert.notEqual(inventory.$id, handoff.$id);
@@ -51,11 +53,17 @@ test("schemas publish stable and distinct contract ids", async () => {
   assert.notEqual(vault.$id, transaction.$id);
   assert.notEqual(vault.$id, handoff.$id);
   assert.notEqual(vault.$id, inventory.$id);
+  assert.notEqual(policy.$id, index.$id);
+  assert.notEqual(policy.$id, transaction.$id);
+  assert.notEqual(policy.$id, handoff.$id);
+  assert.notEqual(policy.$id, inventory.$id);
+  assert.notEqual(policy.$id, vault.$id);
   assert.match(inventory.$id, /inventory-summary-v1\.json$/);
   assert.match(index.$id, /index-record-v1\.json$/);
   assert.match(transaction.$id, /transaction-manifest-v1\.json$/);
   assert.match(handoff.$id, /task-handoff-v1\.json$/);
   assert.match(vault.$id, /vault-adapter-contract-v1\.json$/);
+  assert.match(policy.$id, /governance-policy-v1\.json$/);
 });
 
 test("maturity criteria define product boundary, users, metrics, and gates", async () => {
