@@ -22,13 +22,28 @@
     "placeholder_syntax": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["template", "token_pattern", "mapping_table_policy"],
+      "required": ["template", "kind_tags", "token_pattern", "legacy_template", "mapping_table_policy"],
       "properties": {
         "template": {
-          "const": "[[WSG:{category}:{token}]]"
+          "const": "__RKT_<DOM|IP|PATH|CODE>_<12HEX>__"
+        },
+        "kind_tags": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["private_domain", "internal_ip", "local_path", "codename"],
+          "properties": {
+            "private_domain": { "const": "DOM" },
+            "internal_ip": { "const": "IP" },
+            "local_path": { "const": "PATH" },
+            "codename": { "const": "CODE" }
+          }
         },
         "token_pattern": {
-          "const": "\\[\\[WSG:(?:private_domain|internal_ip|local_path|codename):[A-Za-z0-9_-]{8,64}\\]\\]"
+          "const": "__RKT_(?:DOM|IP|PATH|CODE)_[0-9A-F]{12}__"
+        },
+        "legacy_template": {
+          "const": "[[WSG:{category}:{token}]]",
+          "description": "Deprecated pre-N6 placeholder template kept only for migration diagnostics; new output must use template."
         },
         "mapping_table_policy": {
           "type": "object",

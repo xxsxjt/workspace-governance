@@ -309,6 +309,32 @@ test("pre-commit reports placeholder warnings without blocking a commit", () => 
   });
 });
 
+test("pre-commit accepts canonical __RKT_ placeholders silently and warns on deprecated [[WSG:...]] syntax", () => {
+  withTempDir((tempDir) => {
+    const env = isolatedEnv(tempDir);
+    const repo = setupRepo(tempDir, env);
+    const canonical = ["__RKT_", "PATH", "_", "0123456789AB", "__"].join("");
+    const legacy = ["[[WSG:", "local_path", ":", "abcd1234", "]]"].join("");
+    stageFile(repo, "canonical.txt", "path " + canonical + "\n", env);
+    const canonicalResult = commitWithHook(repo, hookDir, "canonical placeholder allowed", { env });
+    assert.equal(canonicalResult.status, 0, combinedOutput(canonicalResult));
+    const canonicalOutput = combinedOutput(canonicalResult);
+    assert.equal(canonicalOutput.includes("BLOCKED"), false);
+    assert.equal(canonicalOutput.includes("deprecated_placeholder"), false);
+    assert.ok(headSha(repo, env));
+
+    stageFile(repo, "legacy.txt", "path " + legacy + "\n", env);
+    const legacyResult = commitWithHook(repo, hookDir, "legacy placeholder warns only", { env });
+    assert.equal(legacyResult.status, 0, combinedOutput(legacyResult));
+    const legacyOutput = combinedOutput(legacyResult);
+    assert.ok(legacyOutput.includes("WARN deprecated_placeholder"));
+    assert.ok(legacyOutput.includes("__RKT_<DOM|IP|PATH|CODE>_<12HEX>__"));
+    assert.ok(legacyOutput.includes("passed with"));
+    assert.equal(legacyOutput.includes("BLOCKED"), false);
+    assert.equal(legacyOutput.includes(legacy), false);
+  });
+});
+
 test("pre-commit handles unborn HEAD initial commits with fail-closed blocking and safe pass", () => {
   withTempDir((tempDir) => {
     const env = isolatedEnv(tempDir);

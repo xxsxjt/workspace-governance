@@ -1,0 +1,400 @@
+#!/usr/bin/env node
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  ALLOWLIST_FILENAME,
+  RedactionContractError,
+  findDeprecatedPlaceholders,
+  isAllowlisted,
+  loadAllowlist,
+  loadRuleset,
+  scanText,
+} from "../lib/redaction-ruleset.mjs";
+
+const HOOK_DIR = path.dirname(fileURLToPath(import.meta.url));
+const TOOL_ROOT = path.resolve(HOOK_DIR, "..");
+const RULES_PATH = path.join(TOOL_ROOT, "rules", "redaction-ruleset.v1.json");
+const BINARY_PROBE_BYTES = 8192;
+const ZERO_SHA_PATTERN = /^0+$/;
+const SHA_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
+
+class HookSafeError extends Error {
+  constructor(code) {
+    super(code);
+    this.name = "HookSafeError";
+    this.code = code;
+  }
+}
+
+function runGit(args, { cwd, buffer = false } = {}) {
+  return execFileSync("git", args, {
+    cwd,
+    encoding: buffer ? "buffer" : "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    windowsHide: true,
+    maxBuffer: 128 * 1024 * 1024,
+  });
+}
+
+function tryRunGit(args, options) {
+  try {
+    return { ok: true, value: runGit(args, options) };
+  } catch {
+    return { ok: false, value: null };
+  }
+}
+
+function gitOrThrow(args, code, options) {
+  try {
+    return runGit(args, options);
+  } catch {
+    throw new HookSafeError(code);
+  }
+}
+
+function safeErrorCode(error) {
+  if (error instanceof RedactionContractError || error instanceof HookSafeError) {
+    if (
+      typeof error.firstErrorCode === "string" &&
+      /^[a-z][a-z0-9_]*$/.test(error.firstErrorCode)
+    ) {
+      return error.code + ":" + error.firstErrorCode;
+    }
+    return error.code;
+  }
+  return "hook_internal_error";
+}
+
+function failClosed(error) {
+  process.stderr.write("pre-push: blocked (fail-closed): " + safeErrorCode(error) + "\n");
+}
+
+function isZeroSha(value) {
+  return typeof value === "string" && ZERO_SHA_PATTERN.test(value);
+}
+
+function isBinaryBuffer(buffer) {
+  const probe = buffer.subarray(0, Math.min(buffer.length, BINARY_PROBE_BYTES));
+  return probe.includes(0);
+}
+
+function parseInput(raw) {
+  const records = [];
+  for (const rawLine of raw.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const parts = line.split(/\s+/);
+    if (parts.length !== 4) throw new HookSafeError("invalid_pre_push_input");
+    const [localRef, localSha, remoteRef, remoteSha] = parts;
+    if (!SHA_PATTERN.test(localSha) || !SHA_PATTERN.test(remoteSha)) {
+      throw new HookSafeError("invalid_pre_push_input");
+    }
+    records.push({ localRef, localSha, remoteRef, remoteSha });
+  }
+  return records;
+}
+
+function collectCommits(record, cwd) {
+  // Deleting a remote branch/tag sends an all-zero local sha; nothing new is pushed.
+  if (isZeroSha(record.localSha)) return [];
+  const args = ["rev-list", record.localSha];
+  if (isZeroSha(record.remoteSha)) {
+    // New remote ref: scan every commit that is not already reachable from a remote-tracking ref.
+    args.push("--not", "--remotes");
+  } else {
+    args.push("--not", record.remoteSha);
+  }
+  const out = gitOrThrow(args, "commit_range_unavailable", { cwd });
+  const commits = out
+    .split(/\r?\n/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+  commits.reverse();
+  return commits;
+}
+
+function parentOf(commit, cwd) {
+  const res = tryRunGit(["rev-parse", "--verify", "--quiet", commit + "^1"], { cwd });
+  if (!res.ok) return null;
+  const parent = String(res.value).trim();
+  return parent || null;
+}
+
+function changedEntries(commit, parent, cwd) {
+  const args = [
+    "diff-tree",
+    "--no-commit-id",
+    "-r",
+    "--no-renames",
+    "--diff-filter=ACM",
+    "-z",
+    "--name-status",
+  ];
+  if (parent) {
+    args.push(parent, commit);
+  } else {
+    args.push("--root", commit);
+  }
+  const raw = gitOrThrow(args, "commit_diff_unavailable", { cwd });
+  const parts = raw.split("\u0000");
+  const entries = [];
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    const status = parts[i];
+    const filePath = parts[i + 1];
+    if (!status || !filePath) continue;
+    entries.push({ status: status[0], filePath });
+  }
+  return entries;
+}
+
+function readBlob(commit, filePath, cwd) {
+  const tree = tryRunGit(["ls-tree", "-z", commit, "--", filePath], { cwd });
+  if (!tree.ok || !tree.value) throw new HookSafeError("blob_lookup_failed");
+  const record = String(tree.value).split("\u0000").find((item) => item.length > 0);
+  if (!record) throw new HookSafeError("blob_lookup_failed");
+  const tabIndex = record.indexOf("\t");
+  if (tabIndex < 0) throw new HookSafeError("blob_lookup_failed");
+  const meta = record.slice(0, tabIndex).split(" ");
+  const [mode, type, sha] = meta;
+  if (!mode || !type || !sha) throw new HookSafeError("blob_lookup_failed");
+  if (type !== "blob") return { skip: true };
+  const buffer = gitOrThrow(["cat-file", "blob", sha], "blob_read_failed", { cwd, buffer: true });
+  return { skip: false, buffer };
+}
+
+function collectAddedLines(commit, parent, filePath, cwd) {
+  const args = [
+    "diff-tree",
+    "--no-commit-id",
+    "-r",
+    "-p",
+    "--no-renames",
+    "--unified=0",
+    "--no-color",
+    "--no-ext-diff",
+    "--no-textconv",
+  ];
+  if (parent) {
+    args.push(parent, commit);
+  } else {
+    args.push("--root", commit);
+  }
+  args.push("--", filePath);
+  const patch = gitOrThrow(args, "commit_patch_unavailable", { cwd });
+  const added = [];
+  let inHunk = false;
+  let newLine = 0;
+  for (const raw of patch.split(/\r?\n/)) {
+    if (raw.startsWith("@@")) {
+      const match = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
+      inHunk = true;
+      newLine = match ? Number.parseInt(match[1], 10) : 0;
+      continue;
+    }
+    if (!inHunk) continue;
+    if (raw.startsWith("+")) {
+      added.push({ text: raw.slice(1), lineNo: newLine });
+      newLine += 1;
+    } else if (raw.startsWith("-")) {
+      // Removed lines are not part of the newly pushed content.
+    } else if (raw.startsWith(" ")) {
+      newLine += 1;
+    } else if (raw.startsWith("\\")) {
+      // "\ No newline at end of file" marker.
+    } else {
+      inHunk = false;
+    }
+  }
+  return added;
+}
+
+function main() {
+  const cwd = process.cwd();
+  let targetRoot;
+  try {
+    targetRoot = gitOrThrow(["rev-parse", "--show-toplevel"], "repository_root_unavailable", { cwd }).trim();
+    if (!targetRoot) throw new HookSafeError("repository_root_unavailable");
+  } catch (error) {
+    failClosed(error);
+    return 1;
+  }
+
+  let compiled;
+  try {
+    compiled = loadRuleset(RULES_PATH);
+  } catch (error) {
+    failClosed(error);
+    return 1;
+  }
+
+  let allowlist = null;
+  try {
+    const loaded = loadAllowlist(path.join(targetRoot, ALLOWLIST_FILENAME), compiled);
+    if (loaded.present) allowlist = loaded.allowlist;
+  } catch (error) {
+    failClosed(error);
+    return 1;
+  }
+
+  let records;
+  try {
+    records = parseInput(readFileSync(0, "utf8"));
+  } catch (error) {
+    failClosed(error);
+    return 1;
+  }
+
+  const rejectFindings = [];
+  const placeholderFindings = [];
+  const legacyPlaceholderHits = [];
+  const binaryFiles = new Set();
+  let allowlistedCount = 0;
+  let scannedCommits = 0;
+
+  try {
+    for (const record of records) {
+      if (isZeroSha(record.localSha)) continue;
+      const commits = collectCommits(record, targetRoot);
+      for (const commit of commits) {
+        scannedCommits += 1;
+        const parent = parentOf(commit, targetRoot);
+        const entries = changedEntries(commit, parent, targetRoot);
+        for (const { status, filePath } of entries) {
+          const blob = readBlob(commit, filePath, targetRoot);
+          if (blob.skip) continue;
+          if (isBinaryBuffer(blob.buffer)) {
+            binaryFiles.add(commit.slice(0, 12) + ":" + filePath);
+            continue;
+          }
+          let text;
+          let lineMap = null;
+          if (status === "A") {
+            text = blob.buffer.toString("utf8");
+          } else {
+            const added = collectAddedLines(commit, parent, filePath, targetRoot);
+            if (added.length === 0) continue;
+            text = added.map((item) => item.text).join("\n");
+            lineMap = added.map((item) => item.lineNo);
+          }
+          const mapLine = (line) =>
+            lineMap && line >= 1 && line <= lineMap.length ? lineMap[line - 1] : line;
+          const findings = scanText(text, compiled);
+          const legacyHits = findDeprecatedPlaceholders(text);
+          for (const finding of findings) {
+            if (isAllowlisted(allowlist, filePath, finding.rule_id)) {
+              allowlistedCount += 1;
+              continue;
+            }
+            const entry = {
+              commit,
+              filePath,
+              finding: { ...finding, line: mapLine(finding.line) },
+            };
+            if (finding.action === "reject") rejectFindings.push(entry);
+            else placeholderFindings.push(entry);
+          }
+          for (const hit of legacyHits) {
+            legacyPlaceholderHits.push({
+              commit,
+              filePath,
+              hit: { line: mapLine(hit.line), column: hit.column },
+            });
+          }
+        }
+      }
+    }
+  } catch (error) {
+    failClosed(error);
+    return 1;
+  }
+
+  for (const { commit, filePath, finding } of rejectFindings) {
+    process.stderr.write(
+      "pre-push: BLOCKED rule=" +
+        finding.rule_id +
+        " category=" +
+        finding.category +
+        " severity=" +
+        finding.severity +
+        " commit=" +
+        commit.slice(0, 12) +
+        " file=" +
+        JSON.stringify(filePath) +
+        " line=" +
+        finding.line +
+        " column=" +
+        finding.column +
+        " :: " +
+        finding.message +
+        "\n",
+    );
+  }
+  for (const { commit, filePath, finding } of placeholderFindings) {
+    process.stderr.write(
+      "pre-push: WARN rule=" +
+        finding.rule_id +
+        " category=" +
+        finding.category +
+        " commit=" +
+        commit.slice(0, 12) +
+        " file=" +
+        JSON.stringify(filePath) +
+        " line=" +
+        finding.line +
+        " column=" +
+        finding.column +
+        " :: " +
+        finding.message +
+        "\n",
+    );
+  }
+  for (const { commit, filePath, hit } of legacyPlaceholderHits) {
+    process.stderr.write(
+      "pre-push: WARN deprecated_placeholder commit=" +
+        commit.slice(0, 12) +
+        " file=" +
+        JSON.stringify(filePath) +
+        " line=" +
+        hit.line +
+        " column=" +
+        hit.column +
+        " :: legacy placeholder syntax is deprecated; migrate to " +
+        compiled.ruleset.placeholder_syntax.template +
+        "\n",
+    );
+  }
+  for (const item of binaryFiles) {
+    process.stderr.write("pre-push: INFO skipped binary commit_file=" + JSON.stringify(item) + "\n");
+  }
+
+  const totalPlaceholderWarnings = placeholderFindings.length + legacyPlaceholderHits.length;
+  if (rejectFindings.length > 0) {
+    process.stderr.write(
+      "pre-push: blocked: " +
+        rejectFindings.length +
+        " sensitive finding(s) in " +
+        scannedCommits +
+        " commit(s); placeholder warnings: " +
+        totalPlaceholderWarnings +
+        ".\n",
+    );
+    return 1;
+  }
+  if (totalPlaceholderWarnings > 0) {
+    process.stderr.write(
+      "pre-push: passed with " +
+        totalPlaceholderWarnings +
+        " placeholder warning(s); push allowed.\n",
+    );
+  }
+  if (allowlistedCount > 0) {
+    process.stderr.write(
+      "pre-push: " + allowlistedCount + " allowlisted finding(s) skipped by exact path and rule id.\n",
+    );
+  }
+  return 0;
+}
+
+process.exitCode = main();

@@ -1,6 +1,6 @@
 # 跨项目纯格式契约（项目 2 唯一规则源）
 
-> 状态：v1 定稿候选（2026-12-20）｜归属：项目 2「文件管理规范」｜契约目录：`schemas/`、`rules/`、`lib/`、`docs/`
+> 状态：v1.1 N6 对齐定稿（2026-12-20）｜归属：项目 2「文件管理规范」｜契约目录：`schemas/`、`rules/`、`lib/`、`docs/`
 >
 > 本文说明跨项目接口契约的单一真源、文件路径、版本字段、兼容性承诺、变更流程，以及给 `bot-agent-cluster`（`xxsx-redact-kit` 与后续 `pi-memory-mcp` 改造）的复用方式。本仓库不实现真实保险库/账号库/记忆库，也不包含任何真实凭据、私域数据或真实个人信息。
 
@@ -17,25 +17,34 @@
 
 | 文件（仓库相对路径） | 类型 | 版本字段 | 用途 |
 | --- | --- | --- | --- |
-| `schemas/tool-catalog.schema.json` | JSON Schema Draft 2020-12 | 顶层必填 `schemaVersion: 1`（兼容既有字段）；契约修订由 `$id` 标识 | 统一工具目录 `tool-catalog.json` 对外契约，完整保留 `xxsx-cluster-kit` 既有约束 |
-| `schemas/redaction-ruleset.schema.json` | JSON Schema Draft 2020-12 | 顶层 `schema_version: "1.0.0"`、`ruleset_version`（SemVer） | 统一脱敏规则集格式；约束 reject / placeholder 双轨、匹配器、占位符语法与本地映射表策略 |
-| `rules/redaction-ruleset.v1.json` | 规则数据（唯一真源） | `schema_version: "1.0.0"`、`ruleset_version: "1.0.0"` | 统一脱敏规则数据；`pre-commit` 钩子与各消费方必须直接读取本文件 |
+| `schemas/tool-catalog.schema.json` | JSON Schema Draft 2020-12 | 规范字段 `schema_version: "1.0.0"`（字符串 SemVer）；迁移窗口内兼容 legacy alias `schemaVersion: 1`（二选一、互斥） | 统一工具目录 `tool-catalog.json` 对外契约，完整保留 `xxsx-cluster-kit` 既有约束 |
+| `schemas/redaction-ruleset.schema.json` | JSON Schema Draft 2020-12 | 顶层 `schema_version: "1.0.0"`、`ruleset_version: "1.0.0"`（SemVer） | 统一脱敏规则集格式；约束 reject / placeholder 双轨、匹配器、`__RKT_...__` 占位符语法与本地映射表策略 |
+| `rules/redaction-ruleset.v1.json` | 规则数据（唯一真源） | `schema_version: "1.0.0"`、`ruleset_version: "1.0.0"` | 统一脱敏规则数据；`pre-commit` / `pre-push` 钩子与各消费方必须直接读取本文件 |
 | `schemas/fingerprint-query-contract.schema.json` | JSON Schema Draft 2020-12 | 每条记录含 `schema_version: "1.0.0"`、`contract_version: "fingerprint-query-v1"` | 项目 3 本地指纹查询的 request / response / error / audit 抽象契约（零明文） |
 | `schemas/memory-session-read-contract.schema.json` | JSON Schema Draft 2020-12 | 每条记录含 `schema_version: "1.0.0"`、`contract_version: "memory-session-read-v1"` | 记忆分层与 `session_read` 分级读取契约，默认 `redacted` |
-| `lib/redaction-ruleset.mjs` | 零第三方依赖实现 | 读取 `schema_version` / `ruleset_version` | 规则集结构与编译校验、扫描器、受控白名单校验（钩子与测试共用） |
+| `lib/redaction-ruleset.mjs` | 零第三方依赖实现 | 读取 `schema_version` / `ruleset_version` | 规则集结构与编译校验、扫描器、占位符格式与旧格式诊断、受控白名单校验（钩子与测试共用） |
 | `lib/memory-session-read-contract.mjs` | 零第三方依赖实现 | 同上记忆契约版本 | `session_read` 请求校验/归一化（默认 `redacted`）与响应内容拒绝项扫描 |
-| `hooks/pre-commit` | 可执行 Node ESM 钩子 | 复用 `ruleset_version` / `schema_version` | 全局 `core.hooksPath` 前置拦截脚本（仅防手滑） |
-| `docs/git-pre-commit-hook.md` | 文档 | — | 钩子行为、白名单、`--no-verify` 限制、启用/灰度/回滚命令（待主人拍板后执行） |
+| `hooks/pre-commit` | 可执行 Node ESM 钩子 | 复用 `ruleset_version` / `schema_version` | 全局 `core.hooksPath` 提交前拦截脚本（扫描暂存区，仅防手滑） |
+| `hooks/pre-push` | 可执行 Node ESM 钩子 | 复用 `ruleset_version` / `schema_version` | 全局 `core.hooksPath` 推送前拦截脚本（扫描待推送新增提交的新增行/新文件，仅防手滑） |
+| `docs/git-pre-commit-hook.md` | 文档 | — | `pre-commit` / `pre-push` 行为、白名单、`--no-verify` 限制与 GitHub 服务端兜底、启用/灰度/回滚命令（待主人拍板后执行） |
 
-### 2.1 `tool-catalog` 向后兼容说明
+### 2.1 `tool-catalog` 向后兼容与迁移策略
 
 - `schemas/tool-catalog.schema.json` 完整保留 `xxsx-cluster-kit/tool-catalog.schema.json` 的既有语义：
-  - 顶层 `schemaVersion` 固定为 `1`；`placement` 必填且 `discoverableByDefault: true`、`permissionLocked: false`、四个标签 `core` / `shared` / `domain` / `opt-in` 必需；
+  - `placement` 必填且 `discoverableByDefault: true`、`permissionLocked: false`、四个标签 `core` / `shared` / `domain` / `opt-in` 必需；
   - 每个工具保留 `delegateInstaller` 条件约束：出现时必须有 `constraint: "CONFIG_OVERRIDE_FORBIDDEN"`，且 `enabled: false`、`entry: null`、`args`/`requiresExternal`/`deprecatedPaths` 为空；
   - `writeSwitch.defaultEnabled: false`、`defaultState: "readonly"` 为常量；
   - 其余字段、枚举、`additionalProperties: false` 与既有 Schema 一致。
-- **版本字段映射**：继续以既有 `schemaVersion: 1` 作为机器版本字段，不添加会破坏旧消费者的新顶层字段；契约文件本身的版本由 `schemas/tool-catalog.schema.json` 的 `$id` 标识（v1）。现有 `tool-catalog.json` 无需改写即可通过新 Schema（验收已用只读方式校验）。
+- **规范版本字段**：`schema_version: "1.0.0"`（字符串 SemVer）。新建或迁移后的 `tool-catalog.json` 必须使用该字段。
+- **过渡兼容（legacy alias）**：现有 `xxsx-cluster-kit/tool-catalog.json` 仍使用数字 `schemaVersion: 1`；在迁移窗口内 Schema 将其作为**已弃用的 legacy alias** 接受，保证现有 5 个工具无需改写即可继续通过校验。`schema_version` 与 `schemaVersion` 互斥且必须二选一：同时出现、同时缺失或取值不符均被 Schema 拒绝。
+- **后续项目 1 对齐**：Wave 2 由项目 1 将 `tool-catalog.json` 顶层迁移为 `schema_version: "1.0.0"`（并同步 `sync.mjs` / `installer` 读取逻辑），完成后在下一版 Schema 移除 legacy alias `schemaVersion`。
+- **同一仓库不双轨**：跨项目契约统一使用字符串 `schema_version: "1.0.0"`；仓库内既有的内部治理记录格式（`schemas/inventory-summary.schema.json` 与 `wsg-secondary-index` 输出）保留历史 `schemaVersion: 1`，已明确归类为**内部 legacy 记录格式**，不属于跨项目契约、不对项目 1/3/4 暴露，后续如需变更另行版本化迁移。
 - 后续若需破坏性升级，必须先新增版本化 Schema 与转换说明，再迁移消费者；不得直接收紧 v1 约束。
+
+### 2.2 版本字段统一规则（N6）
+
+- 所有跨项目契约文件的顶层版本字段统一为字符串 SemVer `"1.0.0"`：`schema_version: "1.0.0"`（规则集另含 `ruleset_version: "1.0.0"`，指纹/记忆契约另含 `contract_version`）；白名单文件同样使用 `schema_version: "1.0.0"`。
+- 不再新增数字 `schema_version` / `schemaVersion: 1` 的跨项目契约；唯一保留的数字兼容项是 `tool-catalog` 的 legacy alias `schemaVersion: 1`（迁移窗口限定，见 §2.1）与内部治理记录格式（见 §2.1 末条）。
 
 ## 3. 统一脱敏规则集（reject 与 placeholder 双轨）
 
@@ -57,9 +66,14 @@
   - 二进制文件由钩子按策略跳过，嵌入二进制的密钥不在钩子扫描范围。
 - 规则数据是唯一真源；任何消费方不得复制调整后的阈值。
 
-### 3.3 占位符语法与本地映射表契约
+### 3.3 占位符语法与本地映射表契约（N6 对齐）
 
-- 占位符语法：`[[WSG:{category}:{token}]]`，其中 `{category}` 取 `private_domain` / `internal_ip` / `local_path` / `codename`，`{token}` 为 `[A-Za-z0-9_-]{8,64}`；Schema 与规则数据中的 `token_pattern` 固定该语法，确保不破坏 JSON/YAML/代码语法。
+- **规范占位符语法**：`__RKT_<DOM|IP|PATH|CODE>_<12HEX>__`（抗碰撞、词法安全，与 `xxsx-redact-kit` 完全一致）。
+  - 类别标签映射（`placeholder_syntax.kind_tags`）：`private_domain` → `DOM`、`internal_ip` → `IP`、`local_path` → `PATH`、`codename` → `CODE`；
+  - 机器正则（`placeholder_syntax.token_pattern`）：`__RKT_(?:DOM|IP|PATH|CODE)_[0-9A-F]{12}__`；
+  - `12HEX` 为 12 位大写十六进制（48 bit），由消费方以带密钥派生（`xxsx-redact-kit` 使用 `HMAC-SHA256(pack_key, "<KIND>\0<明文>")` 前 6 字节大写 hex）以避免碰撞并防止离线字典反推；
+  - `__RKT_` 前缀为保留命名空间：输入中已存在 `__RKT_...__` 形状的 token 时，脱敏执行器必须拒绝打包（防二次打包/伪造混淆）。
+- **旧格式弃用与迁移说明**：`[[WSG:{category}:{token}]]` 已弃用，不再作为新输出格式；Schema 与规则数据仅保留 `legacy_template` 字段用于迁移诊断。`pre-commit` / `pre-push` 对旧格式只输出 `WARN deprecated_placeholder`（不阻断）；历史本地映射表/旧包若仍需还原，只能在本地临时迁移窗口按旧 token 查表，不得再生成新的旧格式 token；迁移完成后旧格式说明将在下一版本移除。
 - 本地映射表契约（仅在本地临时区保存，**不入 Git、不同步、不上传**）：
   - 存储范围 `local_temporary_only`，`committed: false`；建议临时目录权限仅当前用户可读写，任务完成后按治理流程清理；
   - 字段至少包含 `placeholder`、`category`、`original`、`created_at_utc`、`ruleset_version`，可选 `session_ref`；
@@ -89,12 +103,12 @@
 2. 新增字段必须可选或提供默认语义；禁止在未升版本时收紧既有必填/枚举/`additionalProperties` 约束。
 3. 任何破坏性变更（删除字段、改变动作语义、收紧枚举、改变默认读取级别）必须新增版本化 Schema/规则文件（例如 `*.v2.json`）并保留旧版本，由主人/治理会话批准迁移。
 4. 规则集版本遵循 SemVer：新增规则或阈值调整至少提升 `ruleset_version` 次版本/修订号，并在 `CHANGELOG` 或项目 2 报告中记录；消费方在包/审计中记录所用 `ruleset_version` 与 `schema_version`。
-5. 每次修改后运行 `npm test`（含 Schema 编译、正反样本、钩子端到端测试）。
+5. 每次修改后运行 `npm test`（含 Schema 编译、正反样本、`pre-commit` 与 `pre-push` 钩子端到端测试）。
 
 ## 7. 给 `bot-agent-cluster` 的复用说明
 
 - **`xxsx-redact-kit`**：直接读取本仓库 `rules/redaction-ruleset.v1.json` 与 `schemas/redaction-ruleset.schema.json`，记录打包 manifest 中的 `schema_version` 与 `ruleset_version`；按 `action` 分流：
   - `reject`：命中凭据/高敏 PII 立即熔断拒打包并返回规则 ID/位置，不写占位符、不复刻明文；
-  - `placeholder`：仅使用 `private_domain` / `internal_ip` / `local_path` / `codename` 的占位符语法 `[[WSG:{category}:{token}]]`，本地临时映射表按 §3.3 字段与不落库约束管理。
+  - `placeholder`：仅使用 `private_domain` / `internal_ip` / `local_path` / `codename` 的规范占位符语法 `__RKT_<DOM|IP|PATH|CODE>_<12HEX>__`（旧 `[[WSG:...]]` 已弃用），本地临时映射表按 §3.3 字段与不落库约束管理。
 - **后续 `pi-memory-mcp` 改造**：`session_read` 默认使用 `read_level: "redacted"`，缺失时按默认处理；非 `redacted` 必须校验显式授权/用途字段；响应按 `memory-session-read-contract` 返回层级、来源、脱敏状态与审计引用，并对正文运行拒绝项扫描；记忆分层采用 `global` / `domain` / `personal` / `session`。
 - **指纹查询对接**：`xxsx-redact-kit` 只需向项目 3 提交 `fingerprint-query-contract` 的 request（opaque 引用或本地 HMAC），读取 `hit` / `category` / 位置 / 计数，不要求也禁止返回明文或裸指纹库。

@@ -8,7 +8,9 @@ import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import {
   compileRuleset,
+  findDeprecatedPlaceholders,
   isAllowlisted,
+  isCanonicalPlaceholderToken,
   loadAllowlist,
   loadRuleset,
   RedactionContractError,
@@ -74,6 +76,22 @@ test("Draft 2020-12 redaction ruleset schema compiles and validates the single a
   assert.equal(schema.$schema, "https://json-schema.org/draft/2020-12/schema");
   assert.equal(ruleset.schema_version, "1.0.0");
   assert.equal(typeof ruleset.ruleset_version, "string");
+  assert.equal(ruleset.placeholder_syntax.template, "__RKT_<DOM|IP|PATH|CODE>_<12HEX>__");
+  assert.deepEqual(ruleset.placeholder_syntax.kind_tags, {
+    private_domain: "DOM",
+    internal_ip: "IP",
+    local_path: "PATH",
+    codename: "CODE",
+  });
+  assert.equal(ruleset.placeholder_syntax.token_pattern, "__RKT_(?:DOM|IP|PATH|CODE)_[0-9A-F]{12}__");
+  assert.equal(ruleset.placeholder_syntax.legacy_template, "[[WSG:{category}:{token}]]");
+  assert.equal(isCanonicalPlaceholderToken("__RKT_PATH_0123456789AB__"), true);
+  assert.equal(isCanonicalPlaceholderToken("__RKT_DOM_0123456789AB__"), true);
+  assert.equal(isCanonicalPlaceholderToken("__RKT_IP_0123456789AB__"), true);
+  assert.equal(isCanonicalPlaceholderToken("__RKT_CODE_0123456789AB__"), true);
+  assert.equal(isCanonicalPlaceholderToken("__RKT_PATH_0123456789ab__"), false);
+  assert.equal(isCanonicalPlaceholderToken("__RKT_PATH_0123456789A__"), false);
+  assert.equal(isCanonicalPlaceholderToken(["[[WSG:", "local_path", ":", "abcd1234", "]]"].join("")), false);
   assert.equal(validateRulesetSchema(ruleset), true, JSON.stringify(validateRulesetSchema.errors));
   assert.deepEqual(validateRuleset(ruleset), []);
   assert.equal(compiled.schema_version, ruleset.schema_version);
@@ -129,6 +147,27 @@ test("redaction ruleset schema rejects invalid action/category pairing, template
   const badRegex = structuredClone(ruleset);
   badRegex.rules[0].matcher = { type: "regex", pattern: "(" };
   assert.ok(validateRuleset(badRegex).some((error) => error.code === "uncompilable_pattern"));
+
+  const legacyTemplate = structuredClone(ruleset);
+  legacyTemplate.placeholder_syntax.template = "[[WSG:{category}:{token}]]";
+  assert.equal(validateRulesetSchema(legacyTemplate), false);
+  assert.ok(validateRuleset(legacyTemplate).some((error) => error.code === "invalid_placeholder_template"));
+
+  const badKindTag = structuredClone(ruleset);
+  badKindTag.placeholder_syntax.kind_tags.local_path = "P";
+  assert.equal(validateRulesetSchema(badKindTag), false);
+  assert.ok(validateRuleset(badKindTag).some((error) => error.code === "invalid_placeholder_kind_tag"));
+});
+
+test("legacy [[WSG:...]] placeholder tokens are detected only for migration warnings without echo", () => {
+  const legacy = ["[[WSG:", "local_path", ":", "abcd1234", "]]"].join("");
+  const text = "first line\n" + legacy + " tail\n" + legacy;
+  const hits = findDeprecatedPlaceholders(text);
+  assert.equal(hits.length, 2);
+  assert.deepEqual(hits[0], { line: 2, column: 1 });
+  assert.deepEqual(hits[1], { line: 3, column: 1 });
+  assert.equal(JSON.stringify(hits).includes("abcd1234"), false);
+  assert.deepEqual(findDeprecatedPlaceholders("canonical __RKT_PATH_0123456789AB__"), []);
 });
 
 test("rule loader fails closed with safe error codes for missing and corrupt files", () => {

@@ -1,11 +1,15 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://example.invalid/workspace-governance/schemas/tool-catalog.schema.json",
-  "title": "Cross-project tool catalog contract (v1, compatible with xxsx-cluster-kit schemaVersion 1)",
-  "description": "Cross-project contract for declarative stdio MCP tool catalogs. This schema preserves the complete semantics of the xxsx-cluster-kit tool-catalog.schema.json contract: schemaVersion is fixed at 1, placement keeps discoverableByDefault=true and permissionLocked=false, all four placement tags are required, delegateInstaller entries require CONFIG_OVERRIDE_FORBIDDEN with disabled/null/empty launch fields, and writeSwitch.defaultEnabled stays false with defaultState readonly. Host-specific paths are injected through runtime variables by sync tooling; credentials are forbidden everywhere in the catalog. The version field remains the legacy schemaVersion=1 so existing consumers keep working; the contract revision is carried by this schema $id and the project 2 contract document.",
+  "title": "Cross-project tool catalog contract (canonical schema_version 1.0.0; legacy schemaVersion 1 alias accepted during migration)",
+  "description": "Cross-project contract for declarative stdio MCP tool catalogs. Canonical version field is schema_version = \"1.0.0\" (string SemVer) as required by the unified cross-project version rule. During the migration window the legacy alias schemaVersion = 1 (numeric) is still accepted for the existing xxsx-cluster-kit tool-catalog.json so the 5 real tools keep validating; the two version fields are mutually exclusive, and the legacy alias is removed after project 1 migrates. Semantics preserved: placement keeps discoverableByDefault=true and permissionLocked=false, all four placement tags are required, delegateInstaller entries require CONFIG_OVERRIDE_FORBIDDEN with disabled/null/empty launch fields, and writeSwitch.defaultEnabled stays false with defaultState readonly. Host-specific paths are injected through runtime variables by sync tooling; credentials are forbidden everywhere in the catalog.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schemaVersion", "description", "placement", "tools"],
+  "required": ["description", "placement", "tools"],
+  "oneOf": [
+    { "required": ["schema_version"], "properties": { "schema_version": { "const": "1.0.0" } } },
+    { "required": ["schemaVersion"], "properties": { "schemaVersion": { "const": 1 } } }
+  ],
   "$defs": {
     "tag": {
       "type": "object",
@@ -37,8 +41,13 @@
     "$schema": {
       "type": "string"
     },
+    "schema_version": {
+      "const": "1.0.0",
+      "description": "Canonical cross-project contract version (string SemVer)."
+    },
     "schemaVersion": {
-      "const": 1
+      "const": 1,
+      "description": "Deprecated legacy alias accepted only during the migration window for existing xxsx-cluster-kit/tool-catalog.json files; mutually exclusive with schema_version."
     },
     "description": {
       "type": "string",

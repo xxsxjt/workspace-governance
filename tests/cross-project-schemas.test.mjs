@@ -33,7 +33,7 @@ function chunks(parts) {
 function toolCatalogFixture() {
   return {
     $schema: "./tool-catalog.schema.json",
-    schemaVersion: 1,
+    schema_version: "1.0.0",
     description: "Synthetic catalog mirroring the real xxsx-cluster-kit structure.",
     placement: {
       description: "Discoverable by default; tags control residency; permissions never locked.",
@@ -104,10 +104,14 @@ function toolCatalogFixture() {
   };
 }
 
-test("tool-catalog schema compiles as Draft 2020-12 and accepts a catalog matching the real structure", () => {
+test("tool-catalog schema compiles as Draft 2020-12 and accepts canonical and legacy-aliased catalogs", () => {
   assert.equal(toolCatalogSchema.$schema, "https://json-schema.org/draft/2020-12/schema");
   const fixture = toolCatalogFixture();
   assert.equal(validateToolCatalog(fixture), true, JSON.stringify(validateToolCatalog.errors));
+  const legacyFixture = toolCatalogFixture();
+  delete legacyFixture.schema_version;
+  legacyFixture.schemaVersion = 1;
+  assert.equal(validateToolCatalog(legacyFixture), true, JSON.stringify(validateToolCatalog.errors));
 });
 
 test("tool-catalog schema preserves backward-compatible constraints and rejects violations", () => {
@@ -117,8 +121,18 @@ test("tool-catalog schema preserves backward-compatible constraints and rejects 
     mutate(fixture);
     invalidCases.push([label, fixture]);
   };
-  add("schemaVersion must stay 1", (catalog) => {
+  add("canonical schema_version must be 1.0.0", (catalog) => {
+    catalog.schema_version = "2.0.0";
+  });
+  add("legacy schemaVersion alias must stay 1", (catalog) => {
+    delete catalog.schema_version;
     catalog.schemaVersion = 2;
+  });
+  add("canonical and legacy version fields are mutually exclusive", (catalog) => {
+    catalog.schemaVersion = 1;
+  });
+  add("version field is required", (catalog) => {
+    delete catalog.schema_version;
   });
   add("placement required", (catalog) => {
     delete catalog.placement;
@@ -154,7 +168,7 @@ test("tool-catalog schema preserves backward-compatible constraints and rejects 
     catalog.tools[1].writeSwitch.defaultState = "rw";
   });
   add("unknown root property rejected", (catalog) => {
-    catalog.schema_version = "2.0.0";
+    catalog.unexpected_root_field = "x";
   });
   add("tool name pattern enforced", (catalog) => {
     catalog.tools[0].name = "BadName";
