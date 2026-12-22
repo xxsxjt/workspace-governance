@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import os from "node:os";
@@ -258,6 +259,21 @@ test("high-entropy detector and regex rules avoid common false positives", () =>
     const findings = scanText(line, compiled);
     assert.deepEqual(findings, [], "unexpected finding for benign line");
   }
+});
+
+test("high-entropy detector exempts only canonical JSON integrity SRI digests", () => {
+  const sha512Digest = "sha512-" + createHash("sha512").update("synthetic-lockfile-tarball").digest("base64");
+  const integrityLine = '      "integrity": "' + sha512Digest + '",';
+  assert.deepEqual(scanText(integrityLine, compiled), []);
+
+  const stray = scanText('const digest = "' + sha512Digest + '";', compiled);
+  assert.ok(stray.some((finding) => finding.rule_id === "cred.high_entropy_freeform"));
+
+  const wrongAlgorithm = "sha512-" + createHash("sha256").update("synthetic-lockfile-tarball").digest("base64");
+  const wrongAlgorithmLine = '      "integrity": "' + wrongAlgorithm + '",';
+  assert.ok(
+    scanText(wrongAlgorithmLine, compiled).some((finding) => finding.rule_id === "cred.high_entropy_freeform"),
+  );
 });
 
 test("allowlist validation requires exact path and rule id with reason and future expiry", () => {

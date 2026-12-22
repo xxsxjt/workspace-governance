@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   chmodSync,
   copyFileSync,
@@ -254,6 +255,36 @@ test("pre-push scans only newly added lines for modified files and allows safe p
     assert.ok(output.includes("cred.openai_key"));
     assert.ok(output.includes("new-secret.txt"));
     assertNoEcho(output, secrets);
+  });
+});
+
+test("pre-push allows package-lock integrity SRI hashes without weakening other checks", () => {
+  withTempDir((tempDir) => {
+    const env = isolatedEnv(tempDir);
+    const remote = createBareRemote(tempDir, env);
+    const repo = setupRepoWithRemote(tempDir, env, remote);
+    const digest = createHash("sha512").update("synthetic-lockfile-tarball").digest("base64");
+    const lockfile = JSON.stringify(
+      {
+        name: "synthetic-package",
+        lockfileVersion: 3,
+        packages: {
+          "node_modules/synthetic-dependency": {
+            version: "1.0.0",
+            integrity: "sha512-" + digest,
+          },
+        },
+      },
+      null,
+      2,
+    ) + "\n";
+    stageFile(repo, "package-lock.json", lockfile, env);
+    commitAll(repo, env, "lockfile with integrity hashes");
+
+    const result = pushWithHook(repo, hookDir, "HEAD:refs/heads/main", { env });
+    assert.equal(result.status, 0, combinedOutput(result));
+    assert.equal(combinedOutput(result).includes("BLOCKED"), false);
+    assert.ok(remoteHead(repo, "refs/heads/main", env));
   });
 });
 
