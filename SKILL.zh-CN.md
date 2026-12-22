@@ -18,6 +18,7 @@
 | `managed-write-and-tidy` | **Core** | 授权范围内的文档锁写、多文件原子批量写、或有界迁移与回滚（`plan -> apply -> rollback`） | [通用 stdio MCP 指南](docs/mcp-server.md)（[English](docs/mcp-server.en.md)） · `wsg_managed_write*` · `wsg-tidy` |
 | `bounded-scanner` | **Core** | 只读控 Token 扫盘、两阶段重复簇审查（`REVIEW_ONLY`）、截断覆盖率报告与源码外索引输出 | [安全扫盘说明](docs/scanner.md)（[English](docs/scanner.en.md)） · `wsg-scan` · `wsg_scan` |
 | `milestone-waterline` | **Optional** | 新建项目、规划完整版本里程碑（`v0.1` / `MVP`）或跨多模块功能阶段（防偏科水位线与 Gate 1/2 零容忍反敷衍） | [里程碑水位线规范](docs/modules/milestone-waterline.md)（[English](docs/modules/milestone-waterline.en.md)） |
+| `project-handoff` | **Optional** | 多轮/长期项目交接、新会话接续基线恢复或构建源迁移 | [项目交接规范](docs/modules/project-handoff.md)（[English](docs/modules/project-handoff.en.md)）· [HANDOFF 模板](docs/modules/HANDOFF.template.md) |
 | `human-gui` | **Optional** | 普通用户需要零 AI 的 `127.0.0.1` 本地浏览器控制台做检索、复核与一键回滚 | [本地人类控制台](docs/human-gui.md)（[English](docs/human-gui.en.md)） · `wsg-ui` |
 | `vault-credential-contract` | **Optional** | 通过本机受控凭据库适配器发起无明文外部服务调用 | [非明文凭据使用](docs/credential-use.md) · [Vault Schema](schemas/vault-adapter-contract.schema.json) |
 | `enterprise-controls` | **Optional** | RBAC 角色映射、哈希审计链、保留期/法务冻结与 SLO 摘要 | [企业控制骨架](docs/enterprise-controls.md) |
