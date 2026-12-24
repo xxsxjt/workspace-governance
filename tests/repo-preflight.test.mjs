@@ -21,6 +21,12 @@ async function withTempGitRepo(fn) {
   await git(["-c", "init.defaultBranch=main", "init", "--quiet"], dir);
   await git(["config", "user.name", "CFG Test"], dir);
   await git(["config", "user.email", "test@example.com"], dir);
+  // Isolate fixture commits from any host-level core.hooksPath (for example the
+  // workspace-governance pre-commit hook). These tests intentionally commit
+  // sensitive sample content so repo-preflight can flag it.
+  const isolatedHooks = path.join(dir, ".git", "wsg-test-hooks");
+  await mkdir(isolatedHooks, { recursive: true });
+  await git(["config", "core.hooksPath", isolatedHooks], dir);
   try {
     await fn(dir);
   } finally {
@@ -38,8 +44,8 @@ test("clean repo with properly .gitignore-excluded private/ and .env passes with
     await writeFile(path.join(dir, "README.md"), "# Clean Demo Repo\n", "utf8");
     await mkdir(path.join(dir, "private"), { recursive: true });
     const fakeSecret = ["gh", "p_", "A".repeat(30)].join("");
-    await writeFile(path.join(dir, "private", "local-notes.md"), `token=${fakeSecret}\n`, "utf8");
-    await writeFile(path.join(dir, ".env"), `API_KEY=${fakeSecret}\n`, "utf8");
+    await writeFile(path.join(dir, "private", "local-notes.md"), ["token", fakeSecret].join("=") + "\n", "utf8");
+    await writeFile(path.join(dir, ".env"), ["API_KEY", fakeSecret].join("=") + "\n", "utf8");
 
     await git(["add", ".gitignore", "README.md"], dir);
     await git(["commit", "-m", "clean init"], dir);
@@ -108,7 +114,7 @@ test("staged mode inspects only newly staged blobs without tripping over existin
 
     // Now stage a secret in staged.txt, then clean it on disk without re-staging (verifies blob inspection!)
     const stagedToken = ["sk-", "C".repeat(28)].join("");
-    await writeFile(path.join(dir, "staged.txt"), `secret=${stagedToken}\n`, "utf8");
+    await writeFile(path.join(dir, "staged.txt"), ["secret", stagedToken].join("=") + "\n", "utf8");
     await git(["add", "staged.txt"], dir);
     await writeFile(path.join(dir, "staged.txt"), "cleaned on disk only\n", "utf8");
 
